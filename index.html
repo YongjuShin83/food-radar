@@ -389,6 +389,11 @@ function openDrawer(item,type){
       ${item.TELNO?`<button class="btn" type="button" data-copy="${esc(item.TELNO)}">전화번호 복사</button>`:''}
     </div>
     <div class="sect">
+      <h3>골목공구 영업 후보</h3>
+      <p class="hint" style="margin:0 0 8px">관제 화면의 Jay 영업 후보 목록으로 보냅니다.</p>
+      <button class="btn primary" type="button" data-jay>영업 후보 담기 (Jay)</button>
+    </div>
+    <div class="sect">
       <h3>영업 관리</h3>
       ${!db?'<p class="hint" style="margin:0">관심업체 저장은 claude.ai에 로그인한 상태에서 열어야 쓸 수 있습니다.</p>'
        : L?`<div><label class="lb" for="dStage">영업 단계</label><select id="dStage">${STAGES.map(s=>`<option ${L.stage===s?'selected':''}>${s}</option>`).join('')}</select></div>
@@ -406,6 +411,19 @@ $('drawer').addEventListener('click', async e=>{
   const t=e.target.closest('button'); if(!t) return;
   if(t.hasAttribute('data-close')) return closeDrawer();
   if(t.dataset.copy){ try{ await navigator.clipboard.writeText(t.dataset.copy); toast('전화번호를 복사했습니다'); }catch(_){ toast(t.dataset.copy); } return; }
+  if(t.hasAttribute('data-jay')){
+    const it=cur.item; t.disabled=true; t.textContent='보내는 중…';
+    try{
+      const r=await fetch(API+'?op=lead',{method:'POST',headers:{'x-access-pw':PW,'content-type':'application/json'},
+        body:JSON.stringify({name:it.BPLC_NM,type:cur.type,category:cur.type==='store'?(it.indsSclsNm||''):'',addr:addrOf(it),phone:it.TELNO||'',mngNo:it.MNG_NO||'',
+          memo:[cur.type!=='store'&&it.LCPMT_YMD?'인허가일 '+d10(it.LCPMT_YMD):'',it.SALS_STTS_NM||'',it.LCTN_AREA?'면적 '+it.LCTN_AREA+'㎡':''].filter(Boolean).join(' · ')})});
+      const j=await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(j.error||('HTTP '+r.status));
+      toast(j.duplicate?'이미 영업 후보에 있는 업체입니다':'Jay 영업 후보에 담았습니다');
+      t.textContent=j.duplicate?'이미 담긴 업체':'담기 완료';
+    }catch(err){ toast('담지 못했습니다: '+err.message); t.disabled=false; t.textContent='영업 후보 담기 (Jay)'; }
+    return;
+  }
   const k=cur.item.MNG_NO;
   try{
     if(t.hasAttribute('data-add')){
