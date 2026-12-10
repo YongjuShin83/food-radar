@@ -112,6 +112,55 @@ async function handleStore(q: URLSearchParams, key: string) {
   }
 }
 
+// ---------- 골목공구 관제: 영업 후보 담기 (manager_leads) ----------
+// 같은 Supabase 프로젝트(gonggu)의 manager_leads 표에 service role 로 넣습니다.
+// manager='jay'(골목공구 영업). 같은 (manager, 이름, 지역)이 이미 있으면 중복으로 알려 줍니다.
+const LEAD_CATEGORY: Record<string, string> = {
+  instant: '반찬·즉석식품', retail: '식품판매', livestock: '정육', bakery: '제과', store: '상가',
+};
+
+function areaOf(addr: string): string {
+  // "경상남도 창원시 성산구 상남로 ..." -> "창원시 성산구"
+  const parts = addr.replace(/\(.*?\)/g, ' ').split(/\s+/).filter(Boolean);
+  const out: string[] = [];
+  for (const w of parts.slice(1, 4)) {
+    if (/(시|군|구)$/.test(w)) out.push(w); else break;
+  }
+  return out.join(' ').slice(0, 40);
+}
+
+async function handleLead(req: Request) {
+  const url = Deno.env.get('SUPABASE_URL');
+  const sk = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!url || !sk) return json(500, { error: '서버 설정(SUPABASE_URL)이 없습니다.' });
+  let b: any;
+  try { b = await req.json(); } catch { return json(400, { error: '잘못된 요청입니다.' }); }
+  const s = (v: unknown, max: number) => (typeof v === 'string' ? v : '').trim().slice(0, max);
+  const name = s(b?.name, 80);
+  if (!name) return json(400, { error: '업체 이름이 없습니다.' });
+  const addr = s(b?.addr, 200);
+  const type = s(b?.type, 20);
+  const category = s(b?.category, 40) || LEAD_CATEGORY[type] || '';
+  const row = {
+    manager: 'jay',
+    name,
+    category: category || null,
+    area: areaOf(addr) || null,
+    phone: s(b?.phone, 30) || null,
+    source: ['식품 영업레이더', addr, s(b?.mngNo, 60) ? '관리번호 ' + s(b?.mngNo, 60) : ''].filter(Boolean).join(' · ').slice(0, 300),
+    memo: s(b?.memo, 500) || null,
+  };
+  const r = await fetch(`${url}/rest/v1/manager_leads`, {
+    method: 'POST',
+    headers: { apikey: sk, Authorization: `Bearer ${sk}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+    body: JSON.stringify(row),
+  });
+  if (r.status === 201 || r.status === 204) return json(200, { ok: true });
+  const t = await r.text();
+  if (r.status === 409 || t.includes('23505')) return json(200, { ok: true, duplicate: true });
+  return json(502, { error: '영업 후보 저장 실패', detail: t.slice(0, 200) });
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
 
@@ -120,6 +169,9 @@ Deno.serve(async (req) => {
   const isMeta = q0.get('op') === 'store' && /^(largeUpjongList|middleUpjongList|smallUpjongList|baroApi)$/.test(q0.get('api') ?? '');
   const pw = Deno.env.get('ACCESS_PASSWORD');
   if (pw && !isMeta && req.headers.get('x-access-pw') !== pw) return json(401, { error: '접속 비밀번호가 올바르지 않습니다.' });
+
+  // 영업 후보 담기는 DB에 쓰므로 접속 비밀번호가 설정된 경우에만 허용
+  if (q0.get('op') === 'lead' && req.method === 'POST') return pw ? handleLead(req) : json(403, { error: '접속 비밀번호가 설정되지 않아 저장할 수 없습니다.' });
 
   const key = Deno.env.get('DATA_GO_KR_KEY');
   if (!key) return json(500, { error: '서버에 DATA_GO_KR_KEY 시크릿이 아직 없습니다.' });
